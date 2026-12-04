@@ -1,0 +1,12 @@
+.DS_Store
+/build/
+/build-*/
+/Releases/
+/.build/
+*.app/
+*.appex/
+*.o
+*.zip
+*.dSYM/
+.env
+.env.*

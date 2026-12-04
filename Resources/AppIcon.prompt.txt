@@ -1,0 +1,4 @@
+Edited with the built-in image_gen tool on 2026-10-14. Input: monochrome AppIcon.png from git commit 87a3e85.
+Master asset: AppIcon.png. build-icons.sh creates native multi-resolution ICNS using sips and iconutil, preserving transparency.
+
+Use case: precise-object-edit. Edit target: the supplied PulseBar macOS app icon. Change only its color treatment: replace the charcoal pulse / P-like mark with a rich polished gradient flowing from cyan blue on the left through saturated royal blue to violet on the right. Keep the near-white porcelain/silver rounded square tile, original pulse silhouette, centered composition, scale, bevel, restrained dimensional depth, and transparent outer margin unchanged. Make the colored mark crisp and vibrant, easily recognizable at 32px. Refine edges to be clean and smooth, with no speckling. Preserve actual alpha transparency outside the icon. Single finished macOS icon, no words, no extra symbols, no mockup or backdrop.
