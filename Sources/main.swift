@@ -134,7 +134,7 @@ func runSelfTests() -> Int32 {
 }
 func diagnose() -> Int32 {
     let done = DispatchSemaphore(value:0); var sampleCount = 0
-    let sampler = Sampler { snapshot in
+    let sampler = Sampler(history:HistoryStore(persistent:false)) { snapshot in
         sampleCount += 1
         print("Sample \(sampleCount): CPU \(snapshot.cpu.map { String(format:"%.1f%%",$0) } ?? "warming"), memory \(byteText(snapshot.memory))/\(byteText(snapshot.memoryTotal)), ↑ \(speedText(snapshot.upload)), ↓ \(speedText(snapshot.download))")
         print("Processes \(snapshot.rows.count), identity \(snapshot.rows.filter{$0.identity != nil}.count), CPU readable \(snapshot.rows.filter{$0.cpu != nil}.count), GPU readable \(snapshot.rows.filter{$0.gpu != nil}.count), memory readable \(snapshot.rows.filter{$0.memory != nil}.count), network readable \(snapshot.rows.filter{$0.upload != nil}.count)")
@@ -211,10 +211,16 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate {
         model.openWindow = { [weak self] in self?.openWindow() }
         model.openFloating = { [weak self] in self?.openFloating() }
         model.resetNetwork = { [weak self] today,session in self?.sampler?.resetTotals(today:today,session:session) }
-        sampler = Sampler(configuration:model.configuration) { [weak self] snapshot in
+        sampler = Sampler(configuration:model.configuration,initiallyVisible:false) { [weak self] snapshot in
             DispatchQueue.main.async {self?.acceptSnapshot(snapshot)}
         }
+        AnomalyNotifications.shared.activate { [weak self] id in
+            self?.model.section = "events"
+            self?.model.selectedAnomalyID = id
+            self?.openWindow()
+        }
         model.startSync();sampler?.start();updateStatusItems()
+        model.updates.start()
         if CommandLine.arguments.contains("--window") {DispatchQueue.main.asyncAfter(deadline:.now()+0.5) { [weak self] in self?.openWindow() }}
         else if CommandLine.arguments.contains("--show") {DispatchQueue.main.asyncAfter(deadline:.now()+0.5) { [weak self] in self?.showPopover() }}
     }
@@ -230,15 +236,25 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate {
     func acceptSnapshot(_ snapshot:Snapshot) {
         // Keep one current snapshot for the status bar and the next opening,
         // without rebuilding SwiftUI trees while every monitor is closed.
+        refreshSamplingVisibility()
         model.accept(snapshot,publish:hasVisibleMonitor)
         updateStatusItems()
     }
+    private var samplingVisible = false
+    private func refreshSamplingVisibility() {
+        let visible = popover.isShown || (window?.isVisible == true && window?.isMiniaturized == false)
+        guard visible != samplingVisible else { return }
+        samplingVisible = visible
+        sampler?.setMonitorVisible(visible)
+    }
+    func windowDidMiniaturize(_ notification:Notification) { refreshSamplingVisibility() }
+    func windowDidDeminiaturize(_ notification:Notification) { refreshSamplingVisibility() }
     func workspaceApplicationActivated(pid:pid_t,policy:NSApplication.ActivationPolicy) {
         guard pid != ProcessInfo.processInfo.processIdentifier,policy == .regular else {return}
         dismissPopoverIfPossible()
     }
     func updateStatusItems() {
-        let c = model.configuration,enabled = c.components.filter {$0.enabled}
+        let c = model.configuration,enabled = c.displayComponents
         let keys = c.combinedItems || enabled.isEmpty ? ["combined"] : enabled.map {$0.id}
         if keys != itemOrder {
             let wasOpen = popover.isShown || pendingPopoverReanchor
@@ -263,7 +279,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate {
             }
         }
         for key in keys {
-            let components = key == "combined" ? c.components : enabled.filter {$0.id == key}
+            let components = key == "combined" ? enabled : enabled.filter {$0.id == key}
             let image = StatusRenderer.image(components:components,snapshot:model.snapshot,monochrome:c.monochrome ?? true)
             items[key]?.button?.image = image;items[key]?.button?.title = "";items[key]?.length = image.size.width+4
             items[key]?.button?.setAccessibilityLabel(key == "combined" ? "PulseBar" : "PulseBar "+(enabled.first {$0.id == key}?.metric.title ?? L("组件")))
@@ -315,6 +331,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate {
     private func releasePopoverContent() {
         guard !popover.isShown,popover.contentViewController != nil else {return}
         popover.contentViewController = nil
+        refreshSamplingVisibility()
         scheduleMemoryReliefIfHidden()
     }
     private func scheduleMemoryReliefIfHidden() {
@@ -345,6 +362,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate {
         applyAppearance()
         NSApp.activate(ignoringOtherApps:true);popover.show(relativeTo:button.bounds,of:button,preferredEdge:.minY);popover.contentViewController?.view.window?.makeKey()
         popoverCloseDelegate.startMonitoring(popover)
+        refreshSamplingVisibility()
         if pendingAbout {pendingAbout = false;model.about()}
     }
     private func clearPopoverReanchorObserver() {
@@ -378,6 +396,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate {
         window?.standardWindowButton(.closeButton)?.action = #selector(closeIndependentWindow)
         applyAppearance()
         NSApp.activate(ignoringOtherApps:true);window?.makeKeyAndOrderFront(nil)
+        refreshSamplingVisibility()
     }
     @objc func closeIndependentWindow() {window?.close()}
     func windowWillClose(_ notification:Notification) {
@@ -385,6 +404,7 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate {
         DashboardDialogs.cancelSheets(in:closed)
         closed.contentViewController = nil
         closed.contentView = nil
+        DispatchQueue.main.async { [weak self] in self?.refreshSamplingVisibility() }
         scheduleMemoryReliefIfHidden()
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication) -> Bool {false}
@@ -402,9 +422,18 @@ final class AppDelegate:NSObject,NSApplicationDelegate,NSWindowDelegate {
     func applicationWillTerminate(_ notification:Notification) {if let workspaceActivationObserver {NSWorkspace.shared.notificationCenter.removeObserver(workspaceActivationObserver)};closePopover();if let localeObserver {NotificationCenter.default.removeObserver(localeObserver)};DashboardDialogs.cancelSheets(in:window);DashboardDialogs.cancelSheets(in:floating);model.syncEngine.stop();sampler?.stop()}
 }
 
+if CommandLine.arguments.dropFirst().first == "--watch-update" {
+    exit(UpdateInstaller.watchUpdate(arguments:CommandLine.arguments))
+}
 if CommandLine.arguments.contains("--nettop-helper") { exit(runNettopHelper()) }
 if CommandLine.arguments.contains("--self-test") { exit(runSelfTests()) }
+if CommandLine.arguments.contains("--sampling-self-test") { exit(runSamplingSelfTests()) }
+if CommandLine.arguments.contains("--anomaly-self-test") { exit(runAnomalySelfTests()) }
+if CommandLine.arguments.contains("--process-self-test") { exit(runProcessSelfTests()) }
 if CommandLine.arguments.contains("--settings-self-test") { exit(runSettingsSelfTests()) }
+if let index = CommandLine.arguments.firstIndex(of:"--update-self-test") {
+    exit(runUpdateSelfTests(releaseFolder:CommandLine.arguments.dropFirst(index+1).first))
+}
 if CommandLine.arguments.contains("--localization-self-test") { exit(runLocalizationSelfTests()) }
 if CommandLine.arguments.contains("--diagnose") { exit(diagnose()) }
 if CommandLine.arguments.contains("--window-self-test") { exit(runWindowSelfTests()) }

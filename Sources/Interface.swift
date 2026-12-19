@@ -16,9 +16,13 @@ final class MonitorModel: ObservableObject {
     @Published private(set) var appLanguage:AppLanguage
     @Published private(set) var appAppearance:AppAppearance
     @Published var search = ""
-    @Published var sortKey = "cpu"
+    @Published var processListMode = ProcessListMode.applications
+    @Published var sortColumn = ProcessColumn.cpu
     @Published var ascending = false
-    @Published var selectedPID: Int32?
+    @Published private(set) var processSelection: ProcessListID?
+    @Published private(set) var expandedApplications: Set<String> = []
+    private let processCatalog = ProcessCatalog()
+    let diagnostics = PerformanceDiagnostics.shared
     @Published private var storedConfiguration:AppConfiguration
     var configuration:AppConfiguration {
         get { storedConfiguration }
@@ -42,6 +46,7 @@ final class MonitorModel: ObservableObject {
     @Published var section = "overview"
     @Published var historyHours = 24.0
     @Published var historyMetric = "cpu_percent"
+    @Published var selectedAnomalyID: UUID?
     @Published private(set) var notice = L("设置自动保存")
     private var noticeMessage:LocalizedText = "设置自动保存"
     @Published var syncStatus = L("文件夹同步未启用")
@@ -50,6 +55,7 @@ final class MonitorModel: ObservableObject {
     private let configurationDefaults:UserDefaults
     let syncEngine:FolderSyncEngine
     let dialogs = DashboardDialogs()
+    let updates:AppUpdates
     var onLanguageChange:(()->Void)?
     var onAppearanceChange:(()->Void)?
     var onConfigurationChange:((AppConfiguration)->Void)?
@@ -64,6 +70,7 @@ final class MonitorModel: ObservableObject {
         L10n.setLanguage(language)
         _storedConfiguration = Published(initialValue:ConfigurationStore.load(defaults:defaults))
         syncEngine = FolderSyncEngine(defaults:defaults)
+        updates = AppUpdates(defaults:defaults)
         notice = L(noticeMessage)
         syncStatus = L("文件夹同步未启用")
     }
@@ -141,40 +148,89 @@ final class MonitorModel: ObservableObject {
             }
         }
     }
-    var selected: ProcessRow? { snapshot.rows.first { $0.id == selectedPID } }
-    var rows: [ProcessRow] {
-        let query = search.trimmingCharacters(in: .whitespacesAndNewlines)
-        return snapshot.rows.filter { query.isEmpty || $0.name.localizedCaseInsensitiveContains(query) || String($0.id).contains(query) || $0.path.localizedCaseInsensitiveContains(query) }.sorted { a,b in
-            if sortKey == "name" {
-                let order = a.name.localizedStandardCompare(b.name)
-                if order != .orderedSame { return ascending ? order == .orderedAscending : order == .orderedDescending }
-            } else if sortKey == "pid" { return ascending ? a.id < b.id : a.id > b.id }
-            else {
-                let av = value(a,sortKey), bv = value(b,sortKey)
-                if av == nil && bv != nil { return false }
-                if av != nil && bv == nil { return true }
-                if let av, let bv, av != bv { return ascending ? av < bv : av > bv }
+    var processList: ProcessList {
+        processCatalog.list(rows: snapshot.rows, mode: processListMode, search: search,
+                            sort: sortColumn, ascending: ascending, expanded: expandedApplications)
+    }
+    var isSearchingProcesses: Bool {!search.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty}
+    var selectedPID: Int32? {
+        get {
+            if case .process(let pid, _) = processSelection {return pid}
+            return nil
+        }
+        set {
+            let row = newValue.flatMap {pid in snapshot.rows.first {$0.id == pid}}
+            if processListMode == .applications, let row, let path = ProcessCatalog.applicationPath(for: row.path),
+               !expandedApplications.contains(path) {
+                expandedApplications.insert(path)
             }
-            return a.id < b.id
+            selectProcess(row.map {.process($0.id, $0.identity)})
         }
     }
-    func value(_ row: ProcessRow, _ key: String) -> Double? {
-        switch key { case "cpu": return row.cpu; case "gpu": return row.gpu; case "memory": return row.memory; case "upload": return row.upload; case "download": return row.download; case "read": return row.read; case "write": return row.write; default: return nil }
+    var selected: ProcessRow? {
+        guard case .process(let member, _) = processList.row(for: processSelection) else {return nil}
+        return snapshot.rows[member.index]
+    }
+    func selectProcess(_ id: ProcessListID?) {
+        if processSelection != id {processSelection = id}
+    }
+    func validateProcessSelection() {
+        if processSelection != nil && processList.row(for: processSelection) == nil {selectProcess(nil)}
+    }
+    func toggleApplication(_ path: String) {
+        guard !isSearchingProcesses else {return}
+        if expandedApplications.contains(path) {expandedApplications.remove(path)}
+        else {expandedApplications.insert(path)}
+        validateProcessSelection()
     }
     func accept(_ snapshot: Snapshot, publish: Bool = true) {
-        if publish { objectWillChange.send() }
-        if let selected = self.selected, let replacement = snapshot.rows.first(where: { $0.id == selected.id }), replacement.identity != selected.identity { selectedPID = nil }
+        if publish {objectWillChange.send()}
         self.snapshot = snapshot
-        if selectedPID != nil && selected == nil { selectedPID = nil }
+        processCatalog.invalidateSample()
+        if case .process(let pid, let identity) = processSelection {
+            // Without a verified identity, continuity across samples is unknown.
+            if identity == nil || !snapshot.rows.contains(where: {$0.id == pid && $0.identity == identity}) {
+                selectProcess(nil)
+            }
+        }
+        if publish {validateProcessSelection()}
     }
-    func terminate(force: Bool) {
+    func showProcessDetails(from window: NSWindow? = nil) {
+        guard let selection = processList.row(for: processSelection) else {return}
+        let alert = NSAlert()
+        switch selection {
+        case .process(let member, _):
+            let row = snapshot.rows[member.index]
+            alert.messageText = "\(row.displayName) · PID \(row.id)"
+            alert.informativeText = [row.state, member.path.isEmpty ? L("路径不可访问") : member.path, "",
+                                     processMetricsDescription {column in column.format(column.value(row), detail: true)}]
+                .joined(separator: "\n")
+        case .application(let app):
+            alert.messageText = app.name
+            alert.informativeText = [app.subtitle, app.identifier, app.path, "",
+                                     processMetricsDescription {column in
+                                         column.format(app.value(column), detail: true) + (app.isPartial(column) ? "*" : "")
+                                     }, "", L("应用汇总包含所有成员进程。* 表示只有部分成员提供此指标。"),
+                                     app.includesPS ? L("汇总含 ps 平均 CPU 或 RSS。") : nil]
+                .compactMap {$0}.joined(separator: "\n")
+        }
+        alert.informativeText += "\n\n" + L("GPU 时间比例：驱动累计 GPU 时间的区间差值；并行队列可超过 100%。— 表示预热、驱动未公开、身份不可用或计数变化。")
+        alert.addButton(withTitle: L("关闭"))
+        dialogs.present(alert, from: window)
+    }
+    private func processMetricsDescription(_ value: (ProcessColumn) -> String) -> String {
+        let cpu = value(.cpu), gpu = value(.gpu), memory = value(.memory)
+        let upload = value(.upload), download = value(.download), read = value(.read), write = value(.write)
+        return L("CPU \(cpu) · GPU \(gpu) · 内存 \(memory)\n↑ \(upload) · ↓ \(download)\n磁盘读 \(read) · 写 \(write)")
+    }
+    func terminate(force: Bool, from window: NSWindow? = nil) {
         guard let row = selected, row.canTerminate else { return }
         let alert = NSAlert(); alert.alertStyle = force ? .critical : .warning
         alert.messageText = force ? L("强制结束“\(row.displayName)”？") : L("结束“\(row.displayName)”？")
         alert.informativeText = "PID \(row.id)\n" + (force ? L("将发送 SIGKILL，进程没有机会保存未完成的工作。") : L("将发送 SIGTERM，请求进程退出。未保存的工作可能丢失；进程也可能忽略此请求。"))
         alert.addButton(withTitle:L("取消")); alert.addButton(withTitle:force ? L("强制结束") : L("结束进程"))
         alert.buttons.last?.hasDestructiveAction = true
-        dialogs.present(alert) { [weak self] response in
+        dialogs.present(alert, from: window) { [weak self, weak window] response in
             guard let self,response == .alertSecondButtonReturn else {return}
             // Preserve the identity captured before confirmation; pb_signal
             // revalidates it so a recycled PID can never become the target.
@@ -183,7 +239,8 @@ final class MonitorModel: ObservableObject {
             if result != 0 {
                 let error = NSAlert(); error.alertStyle = .warning; error.messageText = L("无法结束进程")
                 error.informativeText = result == ESRCH ? L("进程已退出或身份发生变化。为避免结束其他进程，本次操作已取消。") : L("macOS 拒绝了操作：\(String(cString:strerror(result)))。受保护进程不会被结束。")
-                self.dialogs.present(error)
+                self.diagnostics.recordError("进程操作", "\(row.displayName) · PID \(row.id) · \(String(cString: strerror(result)))")
+                self.dialogs.present(error, from: window)
             }
         }
     }
@@ -198,7 +255,7 @@ final class MonitorModel: ObservableObject {
         alert.addButton(withTitle:L("知道了"));dialogs.present(alert)
     }
     func clearHistory() {
-        let alert = NSAlert();alert.messageText = L("清除全部本机历史？");alert.informativeText = L("此操作仅删除已收集的分钟记录，配置和网络累计统计保留。")
+        let alert = NSAlert();alert.messageText = L("清除全部本机历史？");alert.informativeText = L("此操作将删除分钟记录和本机异常事件，配置和网络累计统计保留。")
         alert.addButton(withTitle:L("取消"));alert.addButton(withTitle:L("清除"))
         dialogs.present(alert) { [weak self] response in
             guard response == .alertSecondButtonReturn else {return}
@@ -236,89 +293,5 @@ struct MetricCard: View {
         }.padding(13).frame(maxWidth:.infinity,alignment:.leading)
             .background(Color(nsColor:.controlBackgroundColor).opacity(0.75),in:RoundedRectangle(cornerRadius:12))
             .overlay(RoundedRectangle(cornerRadius:12).stroke(Color.primary.opacity(0.07),lineWidth:1))
-    }
-}
-
-struct ProcessTable: NSViewRepresentable {
-    @ObservedObject var model: MonitorModel
-    func makeCoordinator() -> Coordinator { Coordinator(model:model) }
-    func makeNSView(context:Context) -> NSScrollView {
-        let scroll = NSScrollView(); scroll.hasVerticalScroller = true; scroll.hasHorizontalScroller = true; scroll.autohidesScrollers = true; scroll.drawsBackground = false
-        let table = NSTableView(); table.delegate = context.coordinator; table.dataSource = context.coordinator
-        table.rowHeight = 27; table.intercellSpacing = NSSize(width:8,height:0); table.backgroundColor = .clear; table.style = .plain
-        table.allowsMultipleSelection = false; table.allowsEmptySelection = true; table.columnAutoresizingStyle = .lastColumnOnlyAutoresizingStyle
-        let columns: [(String,String,CGFloat)] = [("name",L("进程名称"),185),("pid","PID",52),("cpu","CPU %",68),("gpu","GPU %",68),("memory",L("内存"),88),("upload",L("↑ 上传 /s"),99),("download",L("↓ 下载 /s"),99),("read",L("磁盘读 /s"),95),("write",L("磁盘写 /s"),95)]
-        for (key,title,width) in columns {
-            let column = NSTableColumn(identifier:NSUserInterfaceItemIdentifier(key)); column.title = title; column.width = width; column.minWidth = key == "name" ? 100 : 45
-            column.sortDescriptorPrototype = NSSortDescriptor(key:key,ascending:key == "name" || key == "pid")
-            table.addTableColumn(column)
-        }
-        table.sortDescriptors = [NSSortDescriptor(key:model.sortKey,ascending:model.ascending)]
-        table.target = context.coordinator; table.doubleAction = #selector(Coordinator.doubleClick)
-        table.setAccessibilityLabel(L("进程资源列表"))
-        scroll.documentView = table; context.coordinator.table = table
-        return scroll
-    }
-    func updateNSView(_ scroll:NSScrollView,context:Context) {
-        let c = context.coordinator; c.model = model; c.rows = model.rows
-        guard let table = c.table else { return }
-        let titles:[String:String] = ["name":L("进程名称"),"pid":"PID","cpu":"CPU %","gpu":"GPU %","memory":L("内存"),"upload":L("↑ 上传 /s"),"download":L("↓ 下载 /s"),"read":L("磁盘读 /s"),"write":L("磁盘写 /s")]
-        for column in table.tableColumns { column.title = titles[column.identifier.rawValue] ?? column.title }
-        table.setAccessibilityLabel(L("进程资源列表"))
-        c.updating = true; table.reloadData()
-        if let pid = model.selectedPID, let index = c.rows.firstIndex(where: { $0.id == pid }) { table.selectRowIndexes(IndexSet(integer:index),byExtendingSelection:false) }
-        else { table.deselectAll(nil) }
-        c.updating = false
-    }
-    final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
-        var model: MonitorModel; var rows: [ProcessRow] = []; weak var table: NSTableView?; var updating = false
-        init(model:MonitorModel) { self.model = model }
-        func numberOfRows(in tableView:NSTableView) -> Int { rows.count }
-        func tableView(_ tableView:NSTableView,viewFor column:NSTableColumn?,row:Int) -> NSView? {
-            guard rows.indices.contains(row), let column else { return nil }
-            let key = column.identifier.rawValue, p = rows[row]
-            let cell = tableView.makeView(withIdentifier:column.identifier,owner:self) as? NSTableCellView ?? {
-                let cell = NSTableCellView(); cell.identifier = column.identifier
-                let field = NSTextField(labelWithString:""); field.translatesAutoresizingMaskIntoConstraints = false
-                field.lineBreakMode = .byTruncatingTail; cell.addSubview(field); cell.textField = field
-                NSLayoutConstraint.activate([field.leadingAnchor.constraint(equalTo:cell.leadingAnchor,constant:3),field.trailingAnchor.constraint(equalTo:cell.trailingAnchor,constant:-3),field.centerYAnchor.constraint(equalTo:cell.centerYAnchor)])
-                return cell
-            }()
-            let text: String
-            switch key {
-            case "name": text = p.displayName
-            case "pid": text = String(p.id)
-            case "cpu": text = p.cpu.map { String(format:"%.1f",$0) } ?? "—"
-            case "gpu": text = p.gpu.map { String(format:"%.1f",$0) } ?? "—"
-            case "memory": text = byteText(p.memory)
-            case "upload": text = byteText(p.upload)
-            case "download": text = byteText(p.download)
-            case "read": text = byteText(p.read)
-            case "write": text = byteText(p.write)
-            default: text = ""
-            }
-            cell.textField?.stringValue = text; cell.textField?.alignment = key == "name" ? .left : .right
-            cell.textField?.font = key == "name" ? .systemFont(ofSize:11) : .monospacedDigitSystemFont(ofSize:10.5,weight:.regular)
-            cell.textField?.textColor = text == "—" ? .tertiaryLabelColor : (key == "cpu" && (p.cpu ?? 0)>50 ? .systemOrange : .labelColor)
-            cell.toolTip = key == "name" ? "\(p.displayName)\nPID \(p.id) · \(p.state)\n\(p.path)" : (key == "gpu" ? L("GPU 时间比例：驱动累计 GPU 时间的区间差值；并行队列可超过 100%。— 表示预热、驱动未公开、身份不可用或计数变化。") : (text == "—" ? L("首轮预热、无连接、权限不足或数据过期") : nil))
-            cell.setAccessibilityLabel("\(column.title): \(text)")
-            return cell
-        }
-        func tableViewSelectionDidChange(_ notification:Notification) {
-            guard !updating, let table else { return }
-            let index = table.selectedRow; model.selectedPID = rows.indices.contains(index) ? rows[index].id : nil
-        }
-        func tableView(_ tableView:NSTableView,sortDescriptorsDidChange old:[NSSortDescriptor]) {
-            guard let sort = tableView.sortDescriptors.first, let key = sort.key else { return }
-            guard model.sortKey != key || model.ascending != sort.ascending else { return }
-            model.sortKey = key; model.ascending = sort.ascending
-        }
-        @objc func doubleClick() {
-            guard let row = model.selected else { return }
-            let alert = NSAlert(); alert.messageText = "\(row.displayName) · PID \(row.id)"
-            alert.informativeText = L("\(row.state)\n\(row.path.isEmpty ? L("路径不可访问") : row.path)\n\nCPU \(row.cpu.map { String(format:"%.1f%%",$0) } ?? "—") · GPU \(row.gpu.map { String(format:"%.1f%%",$0) } ?? "—") · 内存 \(byteText(row.memory))\n↑ \(speedText(row.upload)) · ↓ \(speedText(row.download))\n磁盘读 \(speedText(row.read)) · 写 \(speedText(row.write))")
-            alert.informativeText += "\n\n" + L("GPU 时间比例：驱动累计 GPU 时间的区间差值；并行队列可超过 100%。— 表示预热、驱动未公开、身份不可用或计数变化。")
-            alert.addButton(withTitle:L("关闭"));model.dialogs.present(alert,from:table?.window)
-        }
     }
 }

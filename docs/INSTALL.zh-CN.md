@@ -4,7 +4,7 @@
 
 ## 环境与安装包
 
-PulseBar 2.2.3（build 11）支持 Apple Silicon 与 macOS 13+，原生小组件需要 macOS 14+。可从 [GitHub Releases](https://github.com/xixiba-ai/PulseBar/releases) 下载 `PulseBar-2.2.3.zip` 和 `SHA256SUMS.txt`。
+当前源码默认构建 PulseBar 2.3.0 开发版（构建 12）。支持 Apple Silicon 与 macOS 13+，原生小组件需要 macOS 14+。正式安装包及配套的 `SHA256SUMS.txt` 见 [GitHub Releases](https://github.com/xixiba-ai/PulseBar/releases)。
 
 在项目目录用提供 WidgetKit 的 macOS SDK 运行 `./build.sh` 来构建包含小组件的应用，或用 `PULSEBAR_WIDGETS=0 ./build.sh` 仅构建主应用。输出为 `build-v2/PulseBar.zip` 与 `build-v2/PulseBar.app`。其他构建选项见 [README](../README.zh-CN.md)。
 

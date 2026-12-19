@@ -27,7 +27,7 @@ int pb_openpty(int *master, int *slave) {
  return 0;
 }
 int pb_pids(int32_t *buffer, int capacity) { return proc_listallpids(buffer, capacity * sizeof(int32_t)); }
-int pb_process(int32_t pid, PBProcess *out) {
+int pb_process_identity(int32_t pid, PBProcess *out) {
  memset(out, 0, sizeof(*out)); out->pid=pid;
  struct proc_bsdinfo b={0};
  if (proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &b, sizeof(b)) == sizeof(b)) {
@@ -35,6 +35,10 @@ int pb_process(int32_t pid, PBProcess *out) {
   out->start_sec=b.pbi_start_tvsec; out->start_usec=b.pbi_start_tvusec;
   strlcpy(out->name, b.pbi_name[0]?b.pbi_name:b.pbi_comm, sizeof(out->name));
  }
+ return out->identity_ok;
+}
+int pb_process(int32_t pid, PBProcess *out) {
+ pb_process_identity(pid,out);
  if (!out->name[0]) proc_name(pid, out->name, sizeof(out->name));
  if (!out->name[0]) {
   int mib[]={CTL_KERN,KERN_PROC,KERN_PROC_PID,pid}; struct kinfo_proc k={0}; size_t sz=sizeof(k);
@@ -102,6 +106,8 @@ int pb_system(PBSystem *out) {
     CFNumberRef c=CFDictionaryGetValue(d,CFSTR(kIOPSCurrentCapacityKey)), m=CFDictionaryGetValue(d,CFSTR(kIOPSMaxCapacityKey));
     if(c&&m) { CFNumberGetValue(c,kCFNumberIntType,&cur); CFNumberGetValue(m,kCFNumberIntType,&max); if(max>0) out->battery=(double)cur/max; }
     CFBooleanRef charging=CFDictionaryGetValue(d,CFSTR(kIOPSIsChargingKey)); out->battery_charging=charging&&CFBooleanGetValue(charging);
+    CFStringRef state=CFDictionaryGetValue(d,CFSTR(kIOPSPowerSourceStateKey));
+    out->battery_on_battery=state&&CFEqual(state,CFSTR(kIOPSBatteryPowerValue));
    } CFRelease(list);
   } CFRelease(info);
  }

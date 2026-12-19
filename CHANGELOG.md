@@ -1,5 +1,19 @@
 # Changelog / 更新记录
 
+## 2.3.0 (build 13) — 2026-12-19
+
+- Reduce background process scans and pause per-process network collection when the dashboard closes. Scale back hardware polling on battery.
+- Group processes by app, inspect sampler diagnostics, and review sustained CPU, memory pressure, network and disk-space events with optional notifications.
+- Inspect chart peaks, hover over individual minutes and drag to zoom. Switch menu bar layouts without losing custom widths. Show release notes and restore the previous app if startup fails.
+- 关闭主面板后降低进程采样频率，暂停常驻进程网络采集。电池供电时降低硬件采集频率。
+- 新增应用分组、性能诊断、CPU／内存压力／网络／磁盘空间事件追溯，以及可选的本机通知。
+- 历史图表支持查看峰值、悬停和框选。菜单栏支持切换布局，保留自定义宽度。更新支持查看日志与启动失败回滚。
+
+- Check GitHub Releases automatically or on demand, then verify and install updates from PulseBar after confirmation.
+- Add individually selectable overview cards for GPU, temperatures, memory pressure, storage, traffic, and other metrics.
+- 新增 GitHub Releases 自动和手动更新检查，确认后可在应用内校验并安装。
+- 新增可单独选择的概览指标卡片，包括 GPU、温度、内存压力、存储及流量等。
+
 ## 2.2.3 (build 11) — 2026-12-04
 
 - Add system, light, and dark appearance options and a localized About dialog with the app version and local data details.

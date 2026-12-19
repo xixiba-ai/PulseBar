@@ -15,7 +15,7 @@ private final class NettopHelper {
     private let queue = DispatchQueue(label:"PulseBar.nettop-lifetime")
     private let completed = DispatchSemaphore(value:0)
     private var lifetime:DispatchSourceRead?
-    private var timer:DispatchSourceTimer?
+    private var childExit:DispatchSourceProcess?
     private var signals:[DispatchSourceSignal] = []
     private var child:pid_t = 0
     private var stopping = false,finished = false
@@ -35,16 +35,19 @@ private final class NettopHelper {
             if count == 0 || (count < 0 && errno != EAGAIN && errno != EINTR) { stop() }
         }
         lifetime = input
-        let clock = DispatchSource.makeTimerSource(queue:queue)
-        clock.schedule(deadline:.now(),repeating:.milliseconds(100),leeway:.milliseconds(20))
-        clock.setEventHandler { [self] in reap() }
-        timer = clock
+        let exit = DispatchSource.makeProcessSource(identifier: child, eventMask: .exit, queue: queue)
+        exit.setEventHandler { [self] in reap() }
+        childExit = exit
         for number in [SIGTERM,SIGINT,SIGHUP] {
             let source = DispatchSource.makeSignalSource(signal:number,queue:queue)
             source.setEventHandler { [self] in stop() }
             signals.append(source)
         }
-        input.resume();clock.resume();signals.forEach {$0.resume()}
+        queue.sync {
+            input.resume(); exit.resume(); signals.forEach { $0.resume() }
+            // Cover a child that exited before its dispatch source was registered.
+            reap()
+        }
         completed.wait()
         return result
     }
@@ -105,7 +108,7 @@ private final class NettopHelper {
         let pid = waitpid(child,&status,WNOHANG)
         guard pid == child || (pid == -1 && errno == ECHILD) else { return }
         finished = true
-        lifetime?.cancel();timer?.cancel();signals.forEach {$0.cancel()}
+        lifetime?.cancel();childExit?.cancel();signals.forEach {$0.cancel()}
         result = stopping ? 0 : (status & 0x7f == 0 ? (status >> 8) & 0xff : 128 + (status & 0x7f))
         completed.signal()
     }

@@ -59,7 +59,8 @@ enum L10n {
     }
     static var resolvedLanguage:AppLanguage {resolve(language)}
     static var locale:Locale {Locale(identifier:resolvedLanguage == .simplifiedChinese ? "zh_Hans" : "en_US")}
-    static let catalogs = [LocalizationCore.english,LocalizationUI.english,LocalizationMonitoring.english]
+    static let catalogs = [LocalizationCore.english,LocalizationUI.english,LocalizationMonitoring.english,
+                           LocalizationEvents.english,LocalizationProcesses.english]
     static let english = catalogs.reduce(into:[String:String]()) {result,catalog in
         for (key,value) in catalog {result[key] = value}
     }

@@ -84,7 +84,7 @@ func renderLocalizationPreviews(directory:String) -> Int32 {
         let model = MonitorModel(defaults:defaults)
         for language in [AppLanguage.english,.simplifiedChinese] {
             model.setAppLanguage(language)
-            for section in ["settings","overview"] {
+            for section in ["settings","overview","diagnostics","processes"] {
                 model.section = section
                 let host = NSHostingView(rootView:Dashboard(model:model))
                 host.frame = NSRect(x:0,y:0,width:1040,height:760)

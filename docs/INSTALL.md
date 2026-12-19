@@ -4,7 +4,7 @@
 
 ## Requirements and package
 
-PulseBar 2.2.3 (build 11) targets Apple Silicon and macOS 13+. Native widgets require macOS 14+. Download `PulseBar-2.2.3.zip` and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/xixiba-ai/PulseBar/releases) to install the packaged app.
+The source tree builds PulseBar 2.3.0 development (build 12) by default for Apple Silicon and macOS 13+. Native widgets require macOS 14+. Stable ZIPs and their `SHA256SUMS.txt` files are on [GitHub Releases](https://github.com/xixiba-ai/PulseBar/releases).
 
 From the project directory, run `./build.sh` with a macOS SDK that includes WidgetKit, or run `PULSEBAR_WIDGETS=0 ./build.sh` to build the main app only. The result is `build-v2/PulseBar.zip` and `build-v2/PulseBar.app`. See the [README](../README.md) for build options.
 

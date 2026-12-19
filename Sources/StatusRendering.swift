@@ -83,10 +83,14 @@ func presentation(_ c:BarComponent,_ s:Snapshot) -> MetricPresentation {
 enum StatusRenderer {
     static func color(_ c:BarComponent,_ p:MetricPresentation) -> NSColor {
         if c.automaticColor {
-            if let severity = p.severity { return severity == 2 ? .systemRed : (severity == 1 ? .systemOrange : .systemGreen) }
-            if let value = p.threshold {
-                if c.reverseThreshold { if value <= c.critical {return .systemRed};if value <= c.warning {return .systemOrange} }
-                else {if value >= c.critical {return .systemRed};if value >= c.warning {return .systemOrange}}
+            let warning = c.warningColor.flatMap(NSColor.init(hex:)) ?? .systemOrange
+            let critical = c.criticalColor.flatMap(NSColor.init(hex:)) ?? .systemRed
+            if let severity = p.severity {
+                if severity == 2 { return critical }
+                if severity == 1 { return warning }
+            } else if let value = p.threshold {
+                if c.reverseThreshold ? value <= c.critical : value >= c.critical { return critical }
+                if c.reverseThreshold ? value <= c.warning : value >= c.warning { return warning }
             }
         }
         return NSColor(hex:c.colorHex) ?? .systemTeal

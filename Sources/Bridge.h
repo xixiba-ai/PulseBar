@@ -13,9 +13,10 @@ typedef struct {
  uint64_t memory_total, memory_used, memory_compressed, memory_swap;
  uint64_t net_in, net_out; int net_ok;
  uint64_t storage_total, storage_free;
- double battery; int battery_charging;
+ double battery; int battery_charging, battery_on_battery;
 } PBSystem;
 int pb_pids(int32_t *buffer, int capacity);
+int pb_process_identity(int32_t pid, PBProcess *out);
 int pb_process(int32_t pid, PBProcess *out);
 int pb_system(PBSystem *out);
 int pb_signal(const PBProcess *expected, int force);

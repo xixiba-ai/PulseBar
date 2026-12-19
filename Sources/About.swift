@@ -1,11 +1,16 @@
 import AppKit
 
 enum PulseBarAbout {
+    static var isDevelopment: Bool {
+        Bundle.main.object(forInfoDictionaryKey:"PulseBarChannel") as? String == "development"
+    }
+    static var channel: String { isDevelopment ? L("开发版") : L("正式版") }
+
     static func versionText(bundle:Bundle = .main) -> String? {
         let version = bundle.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String
         let build = bundle.object(forInfoDictionaryKey:"CFBundleVersion") as? String
         switch (version.flatMap {$0.isEmpty ? nil : $0},build.flatMap {$0.isEmpty ? nil : $0}) {
-        case let (version?,build?):return L("版本 \(version)（构建 \(build)）")
+        case let (version?,build?):return L("版本 \(version)（构建 \(build)）") + " · " + channel
         case let (version?,nil):return L("版本 \(version)")
         case let (nil,build?):return L("构建 \(build)")
         case (nil,nil):return nil

@@ -19,6 +19,25 @@ func runSettingsSelfTests() -> Int32 {
     func check(_ ok:@autoclosure () -> Bool,_ name:String) {
         if ok() { print("PASS \(name)") } else { print("FAIL \(name)");failures += 1 }
     }
+    do {
+        let data = try ConfigurationStore.encode(initial)
+        var legacy = try JSONSerialization.jsonObject(with:data) as! [String:Any]
+        for key in ["layout","fixedBarWidth","alerts","smartSampling","batterySaving"] {
+            legacy.removeValue(forKey:key)
+        }
+        let restored = try ConfigurationStore.decode(JSONSerialization.data(withJSONObject:legacy))
+        check(restored.components == initial.components && restored.smartSampling != false && restored.batterySaving != false,
+              "Previous configuration keeps components and uses energy-saving defaults")
+    } catch { check(false,"Decode previous configuration: \(error)") }
+    var layout = initial
+    layout.layout = .fixed
+    layout.fixedBarWidth = 242
+    let fixed = layout.displayComponents
+    check(abs(fixed.reduce(0) { $0 + $1.width } + Double(fixed.count-1)*2 - 242) < 0.01,"Fixed layout includes gaps")
+    layout.layout = .compact
+    check(layout.displayComponents.allSatisfy { $0.width <= 68 } && layout.components == initial.components,"Compact mode keeps custom widths")
+    layout.layout = .custom
+    check(layout.displayComponents == initial.components,"Original layout restored")
     var changes:[AppConfiguration] = []
     var publications = 0
     let observation = model.objectWillChange.sink { publications += 1 }
@@ -63,6 +82,12 @@ func runSettingsSelfTests() -> Int32 {
     edit("Popup module removal") { model.configuration.popupModules.removeAll {$0 == .memory} }
     edit("Popup module addition") { model.configuration.popupModules.append(.hardware) }
     edit("Popup module reorder") { model.configuration.popupModules.swapAt(0,1) }
+    edit("Overview metric card addition") { model.configuration.popupModules.append(.gpuTemperature) }
+    edit("Overview metric card reorder") { model.configuration.popupModules.swapAt(0,model.configuration.popupModules.count-1) }
+    check(PopupModule.allCases.filter {!PopupModule.summaries.contains($0)}.allSatisfy {$0.detailMetric != nil},"Each additional card maps to a sampled metric")
+    let overviewRoundTrip = try? ConfigurationStore.decode(ConfigurationStore.encode(model.configuration))
+    check(overviewRoundTrip?.popupModules == model.configuration.popupModules && overviewRoundTrip?.popupModules.first == .gpuTemperature,"Metric card order survives configuration export and import")
+    edit("Overview metric card removal") { model.configuration.popupModules.removeAll {$0 == .gpuTemperature} }
     edit("Network interface selection") { model.configuration.networkInterfaces.append("en1") }
     edit("Network automatic selection") { model.configuration.networkInterfaces = [] }
     edit("Preset components") { model.configuration.components = AppConfiguration.preset("图形").components }

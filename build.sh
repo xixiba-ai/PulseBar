@@ -1,5 +1,11 @@
 #!/bin/zsh
 set -euo pipefail
+TASK_CHANNEL="${PULSEBAR_CHANNEL:-development}"
+case "$TASK_CHANNEL" in
+  development) TASK_NUMBER=12 ;;
+  stable) TASK_NUMBER=13 ;;
+  *) print -u2 "PULSEBAR_CHANNEL must be development or stable"; exit 1 ;;
+esac
 TASK_ROOT="${0:A:h}"
 TASK_BUILD="${PULSEBAR_BUILD_DIR:-$TASK_ROOT/build-v2}"
 TASK_STAGE="$(mktemp -d "${TMPDIR:-/tmp}/pulsebar-build.XXXXXX")"
@@ -21,8 +27,8 @@ cat > "$TASK_APP/Contents/Info.plist" <<'PLIST'
 <key>CFBundleDisplayName</key><string>PulseBar</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>2.2.3</string>
-<key>CFBundleVersion</key><string>11</string>
+<key>CFBundleShortVersionString</key><string>2.3.0</string>
+<key>CFBundleVersion</key><string>12</string>
 <key>CFBundleDevelopmentRegion</key><string>en</string>
 <key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string></array>
 <key>LSMinimumSystemVersion</key><string>13.0</string>
@@ -30,8 +36,10 @@ cat > "$TASK_APP/Contents/Info.plist" <<'PLIST'
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
+plutil -replace CFBundleVersion -string "$TASK_NUMBER" "$TASK_APP/Contents/Info.plist"
+plutil -insert PulseBarChannel -string "$TASK_CHANNEL" "$TASK_APP/Contents/Info.plist"
 if [[ "${PULSEBAR_WIDGETS:-1}" == 1 && "$(sw_vers -productVersion | cut -d. -f1)" -ge 14 ]]; then
-  "$TASK_ROOT/build-widgets.sh" "$TASK_APP/Contents/PlugIns/PulseBarWidgets.appex"
+  PULSEBAR_CHANNEL="$TASK_CHANNEL" "$TASK_ROOT/build-widgets.sh" "$TASK_APP/Contents/PlugIns/PulseBarWidgets.appex"
 fi
 xattr -cr "$TASK_APP"
 codesign --force --sign "${PULSEBAR_SIGNING_IDENTITY:--}" "$TASK_APP"

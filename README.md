@@ -2,7 +2,7 @@
 
 **English** | [简体中文](README.zh-CN.md)
 
-A native macOS menu bar monitor with customizable status items, system and hardware history, and per-process CPU, memory, network, and disk activity. Current version is **2.2.3 (build 11)**. See the [changelog](CHANGELOG.md).
+A native macOS menu bar monitor with customizable status items, system and hardware history, and per-process CPU, memory, network, and disk activity. Current version is **2.3.0 (build 13)**. See the [changelog](CHANGELOG.md).
 
 ## Requirements and installation
 
@@ -32,11 +32,18 @@ Widgets follow the system language independently. They run in a separate process
 
 ## Features
 
+- Settings → Sampling & Alerts controls smart sampling and battery saving. Closing the dashboard keeps system metrics live, slows process scans to about 15 seconds (20 on battery), and pauses process GPU, ps and nettop. Anomalies briefly resume relevant sampling. Opening the dashboard triggers a fresh scan. Rates need two readings.
+- Events tracks sustained CPU, memory pressure, network and low disk space conditions with adjustable thresholds and durations. Notifications are opt-in. Up to 2,000 events are kept and cleared with history. Process rankings are observations during the event.
+- Hover over history for minute values, drag to zoom and restore the full range with one click. New minutes include sampled peaks. Older records show minute values.
+- Group processes by app or use the flat list. Expand to act on individual processes. Diagnostics shows sampling time, background jobs and recent errors.
+- Choose custom, compact or fixed-width layouts and development or mobile presets. Local development builds use build 12. Use `PULSEBAR_CHANNEL=stable ./build.sh` for stable build 13.
+
 - The default menu bar shows CPU, memory, and upload/download in two rows. Monochrome rendering adapts to the menu bar appearance; turn it off to use custom colors. Click a status item to open the panel, and click again, outside the panel, or press Escape to close it.
 - Add up to 16 status components with text, icon and value, two-row, sparkline and value, bar, or ring and value styles. Adjust order, width, font, labels, precision, units, colors, and thresholds. Non-numeric metrics offer only applicable styles.
 - Use one combined status item or separate items. Separate items support Command-drag positioning. macOS controls visibility when menu bar space is limited.
 - Monitor CPU and cores, RAM and memory pressure, swap, storage volumes, network rates and totals, GPU, temperatures, fans, battery health, Bluetooth and available AirPods battery levels, uptime, and custom text. Hardware availability depends on the Mac and connected devices; missing readings appear as `—`.
-- Choose dashboard modules, network interfaces, sampling intervals of 1/2/5/10 seconds, and chart styles. Process network sampling runs every 2 seconds.
+- In Settings → Overview Cards, choose and reorder summary cards or add individual metrics such as GPU usage, temperatures, and traffic. Choose network interfaces, sampling intervals of 1/2/5/10 seconds, and chart styles. Active process network sampling runs every 2 seconds.
+- PulseBar checks GitHub Releases automatically at most once a day. In Settings → Sync & Updates → Software Update, turn off automatic checks, check manually, or confirm installation and relaunch.
 - View minute-level history over 1 hour, 24 hours, 7 days, or 30 days; retain 1/7/30 days and export CSV. Daily and session traffic totals can be reset separately and count only while the app runs.
 - Open a separate window, floating panel, or Settings from the context menu or **…** menu. Reopening the app shows the separate window. Login launch is off by default and requires explicit activation.
 - Save settings locally, import/export JSON, or optionally sync settings through a shared iCloud Drive or other folder. Sync is off by default, adopts the newest valid configuration, and keeps each device's revision. History and process data are excluded. Login launch, network interface selection, and language remain local.
@@ -57,7 +64,7 @@ Sampling runs on a serial background queue. Menu bar charts keep 60 valid sample
 | Process memory | Physical memory footprint when available. |
 | Protected process CPU/memory | If libproc access is denied, `/bin/ps` provides rolling-average CPU and RSS every 6 seconds, retained for at most 12 seconds. Details label this different measurement. If also unavailable, fields show `—`. |
 | System network | Differences of 64-bit `NET_RT_IFLIST2` counters on enabled `en*` interfaces by default. Selecting overlapping physical/VPN/bridge interfaces can double-count traffic. Interface changes reset the baseline. |
-| Process network | A persistent system `nettop` sampler reports TCP/UDP byte totals by PID every 2 seconds. Rates use actual elapsed time and have roughly one sampling-period delay. |
+| Process network | When active, the system `nettop` sampler reports TCP/UDP byte totals by PID every 2 seconds. Rates use actual elapsed time and have roughly one sampling-period delay. |
 | Process disk | Interval storage I/O bytes from `proc_pid_rusage`; excludes cache hits and does not represent every read/write call or whole-disk throughput. |
 | Storage | Total and user-available capacity of `/System/Volumes/Data`. APFS shared containers and purgeable space can differ from Finder's presentation. |
 | Battery | Built-in battery information; unavailable on Macs without a battery. |
@@ -80,6 +87,9 @@ The source repository excludes personal settings, runtime history, build caches,
 
 ```sh
 build-v2/PulseBar.app/Contents/MacOS/PulseBar --self-test
+build-v2/PulseBar.app/Contents/MacOS/PulseBar --sampling-self-test
+build-v2/PulseBar.app/Contents/MacOS/PulseBar --process-self-test
+build-v2/PulseBar.app/Contents/MacOS/PulseBar --anomaly-self-test
 build-v2/PulseBar.app/Contents/MacOS/PulseBar --settings-self-test
 build-v2/PulseBar.app/Contents/MacOS/PulseBar --localization-self-test
 build-v2/PulseBar.app/Contents/MacOS/PulseBar --popover-self-test

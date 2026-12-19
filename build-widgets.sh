@@ -21,6 +21,9 @@ xcrun --sdk macosx swiftc -swift-version 5 -O -parse-as-library -application-ext
   -framework SwiftUI -framework WidgetKit -framework IOKit \
   -o "$TASK_DEST/Contents/MacOS/PulseBarWidgets"
 cp "$TASK_ROOT/Widgets/Info.plist" "$TASK_DEST/Contents/Info.plist"
+if [[ "${PULSEBAR_CHANNEL:-development}" == stable ]]; then
+  plutil -replace CFBundleVersion -string 13 "$TASK_DEST/Contents/Info.plist"
+fi
 xattr -cr "$TASK_DEST"
 codesign --force --sign "${PULSEBAR_SIGNING_IDENTITY:--}" --entitlements "$TASK_ROOT/Widgets/Widgets.entitlements" "$TASK_DEST"
 codesign --verify --strict "$TASK_DEST"

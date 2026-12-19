@@ -3,43 +3,101 @@ import AppKit
 import ServiceManagement
 
 struct SettingsView:View {
+    @State private var tab = 0
     @ObservedObject var model:MonitorModel
     var body:some View {
-        ScrollView {
-            VStack(alignment:.leading,spacing:15) {
-                HStack {
-                    Text(L("状态栏自由配置")).font(.system(size:16,weight:.semibold))
-                    Spacer()
-                    Picker(L("皮肤"),selection:Binding(get:{model.appAppearance},set:{model.setAppAppearance($0)})) {
-                        ForEach(AppAppearance.allCases) {appearance in Text(appearance.title).tag(appearance)}
-                    }.id(L10n.resolvedLanguage).frame(width:190)
-                    Picker(L("语言"),selection:Binding(get:{model.appLanguage},set:{model.setAppLanguage($0)})) {
-                        ForEach(AppLanguage.allCases) { language in Text(language.displayName).tag(language) }
-                    }.frame(width:300)
+        VStack(alignment:.leading,spacing:12) {
+            HStack {
+                Label(L("配置"),systemImage:"slider.horizontal.3").font(.title2.bold())
+                Spacer()
+                Picker(L("皮肤"),selection:Binding(get:{model.appAppearance},set:{model.setAppAppearance($0)})) {
+                    ForEach(AppAppearance.allCases) {appearance in Text(appearance.title).tag(appearance)}
+                }.id(L10n.resolvedLanguage).frame(width:190)
+                Picker(L("语言"),selection:Binding(get:{model.appLanguage},set:{model.setAppLanguage($0)})) {
+                    ForEach(AppLanguage.allCases) { language in Text(language.displayName).tag(language) }
+                }.frame(width:300)
+            }
+            Picker(L("配置"),selection:$tab) {
+                Text(L("状态栏自由配置")).tag(0)
+                Text(L("概览")).tag(1)
+                Text(L("采样与告警")).tag(2)
+                Text(L("同步与更新")).tag(3)
+            }.pickerStyle(.segmented).labelsHidden().fixedSize()
+            switch tab {
+            case 0: page { menuSettings }
+            case 1: page { moduleSettings }
+            case 2:
+                page {
+                    generalSettings
+                    networkSettings
+                    AnomalySettingsView(model:model)
                 }
-                HStack {
-                    Toggle(L("黑白"),isOn:Binding(get:{model.configuration.monochrome ?? true},set:{model.configuration.monochrome = $0})).toggleStyle(.switch).controlSize(.small)
-                    Menu(L("应用预设")) {ForEach([("默认",L("默认")),("紧凑",L("紧凑")),("图形",L("图形")),("硬件",L("硬件")),("网络",L("网络"))],id:\.0) {presetItem in Button(presetItem.1) {let preset = AppConfiguration.preset(presetItem.0);model.configuration.components = preset.components;model.configuration.combinedItems = preset.combinedItems;model.selectedComponentID = nil}}}
-                    Toggle(L("合并状态项"),isOn:$model.configuration.combinedItems).toggleStyle(.switch).controlSize(.small)
+            default:
+                page {
+                    storageSettings
+                    GroupBox(L("软件更新")) {
+                        VStack(alignment:.leading,spacing:12) {
+                            UpdateControls(updates:model.updates,dialogs:model.dialogs,settings:true)
+                        }.padding(10)
+                    }
+                    HStack {
+                        Text(model.notice).font(.callout).foregroundStyle(.secondary)
+                        Spacer()
+                        Button(L("导入配置…")) {model.importSettings()}
+                        Button(L("导出配置…")) {model.exportSettings()}
+                    }
                 }
-                GroupBox(L("实时预览 · 与系统状态栏使用同一渲染器")) {
-                    ScrollView(.horizontal) {
-                        Image(nsImage:StatusRenderer.image(components:model.configuration.components,snapshot:model.snapshot,monochrome:model.configuration.monochrome ?? true)).foregroundStyle(.primary).padding(.horizontal,6).padding(.vertical,7)
-                    }.frame(height:44).background(Color.primary.opacity(0.035),in:RoundedRectangle(cornerRadius:6))
-                    Text(model.configuration.combinedItems ? L("组件按下方顺序合并显示。修改立即生效并自动保存。") : L("每个组件独立显示；可在系统状态栏按住 ⌘ 拖动调整位置，macOS 保存位置。")).font(.system(size:10)).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading)
-                }
-                ComponentSettingsPanel(model:model,selection:model.componentSelection)
-                generalSettings
-                moduleSettings
-                networkSettings
-                storageSettings
-                HStack {Text(model.notice).font(.system(size:11)).foregroundStyle(.secondary);Spacer();Button(L("导入配置…")) {model.importSettings()};Button(L("导出配置…")) {model.exportSettings()}}
-            }.padding(2)
+            }
         }
+    }
+
+    private var presets: [(String,String)] {
+        [("默认",L("默认")),("紧凑",L("紧凑")),("图形",L("图形")),("硬件",L("硬件")),
+         ("网络",L("网络")),("开发",L("开发")),("移动办公",L("移动办公"))]
+    }
+
+    private func page<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        ScrollView {
+            VStack(alignment:.leading,spacing:16) { content() }
+                .frame(maxWidth:.infinity,alignment:.leading)
+                .padding(14)
+        }
+    }
+
+    @ViewBuilder private var menuSettings: some View {
+        HStack {
+            Toggle(L("黑白"),isOn:Binding(get:{model.configuration.monochrome ?? true},set:{model.configuration.monochrome = $0})).toggleStyle(.switch).controlSize(.small)
+            Menu(L("应用预设")) {
+                ForEach(presets, id: \.0) { name, title in
+                    Button(title) {
+                        let preset = AppConfiguration.preset(name)
+                        var next = model.configuration
+                        next.components = preset.components
+                        next.combinedItems = preset.combinedItems
+                        next.layout = nil
+                        model.configuration = next
+                        model.selectedComponentID = nil
+                    }
+                }
+            }
+            Toggle(L("合并状态项"),isOn:$model.configuration.combinedItems).toggleStyle(.switch).controlSize(.small)
+        }
+        MenuBarLayoutControls(model:model)
+        GroupBox(L("实时预览 · 与系统状态栏使用同一渲染器")) {
+            ScrollView(.horizontal) {
+                Image(nsImage:StatusRenderer.image(components:model.configuration.displayComponents,snapshot:model.snapshot,monochrome:model.configuration.monochrome ?? true)).foregroundStyle(.primary).padding(.horizontal,6).padding(.vertical,7)
+            }.frame(height:44).background(Color.primary.opacity(0.035),in:RoundedRectangle(cornerRadius:6))
+            Text(model.configuration.combinedItems ? L("组件按下方顺序合并显示。修改立即生效并自动保存。") : L("每个组件独立显示；可在系统状态栏按住 ⌘ 拖动调整位置，macOS 保存位置。")).font(.system(size:10)).foregroundStyle(.secondary).frame(maxWidth:.infinity,alignment:.leading)
+        }
+        ComponentSettingsPanel(model:model,selection:model.componentSelection)
     }
     private var generalSettings:some View {
         GroupBox(L("采样与历史图表")) {
             LazyVGrid(columns:[GridItem(.flexible(),alignment:.leading),GridItem(.flexible(),alignment:.leading)],alignment:.leading,spacing:12) {
+                Toggle(L("关闭面板时降低进程采样频率"),isOn:Binding(
+                    get:{model.configuration.smartSampling ?? true},set:{model.configuration.smartSampling = $0}))
+                Toggle(L("电池供电时节能"),isOn:Binding(
+                    get:{model.configuration.batterySaving ?? true},set:{model.configuration.batterySaving = $0}))
                 Picker(L("刷新"),selection:$model.configuration.sampleInterval) {Text(L("1 秒")).tag(1.0);Text(L("2 秒")).tag(2.0);Text(L("5 秒")).tag(5.0);Text(L("10 秒")).tag(10.0)}.frame(maxWidth:.infinity)
                 Picker(L("历史保留"),selection:$model.configuration.historyDays) {Text(L("24 小时")).tag(1);Text(L("7 天")).tag(7);Text(L("30 天")).tag(30)}.frame(maxWidth:.infinity)
                 Picker(L("图表"),selection:$model.configuration.graphStyle) {Text(L("折线")).tag("line");Text(L("面积")).tag("area");Text(L("柱形")).tag("bars")}.frame(maxWidth:.infinity)
@@ -50,7 +108,7 @@ struct SettingsView:View {
     private var moduleSettings:some View {
         GroupBox(L("概览卡片 · 显示与顺序")) {
             VStack(alignment:.leading,spacing:6) {
-                ForEach(model.configuration.popupModules+PopupModule.allCases.filter {!model.configuration.popupModules.contains($0)}) {module in
+                ForEach(model.configuration.popupModules+PopupModule.summaries.filter {!model.configuration.popupModules.contains($0)}) {module in
                     HStack {
                         Toggle(module.title,isOn:Binding(get:{model.configuration.popupModules.contains(module)},set:{enabled in if enabled {model.configuration.popupModules.append(module)}else {model.configuration.popupModules.removeAll {$0 == module}}})).toggleStyle(.checkbox)
                         Spacer()
@@ -60,6 +118,11 @@ struct SettingsView:View {
                         }
                     }.font(.system(size:11))
                 }
+                Menu(L("添加指标卡片")) {
+                    ForEach(PopupModule.allCases.filter {$0.detailMetric != nil && !model.configuration.popupModules.contains($0)}) {module in
+                        Button(module.title) {model.configuration.popupModules.append(module)}
+                    }
+                }.disabled(PopupModule.allCases.allSatisfy {model.configuration.popupModules.contains($0)})
             }.padding(8)
         }
     }
@@ -164,6 +227,14 @@ struct ComponentEditor:View {
                 HStack {ColorPicker(L("颜色"),selection:Binding(get:{Color(nsColor:NSColor(hex:component.colorHex) ?? .systemTeal)},set:{component.colorHex = NSColor($0).hexString}),supportsOpacity:false);Spacer();Toggle(L("按阈值变色"),isOn:$component.automaticColor)}.disabled(model.configuration.monochrome ?? true)
                 if model.configuration.monochrome ?? true {Text(L("黑白模式随系统明暗切换，关闭后可自定义颜色。")).font(.system(size:10)).foregroundStyle(.secondary)}
                 if component.automaticColor {
+                    HStack {
+                        ColorPicker(L("警告颜色"),selection:Binding(
+                            get:{ Color(nsColor:component.warningColor.flatMap(NSColor.init(hex:)) ?? .systemOrange) },
+                            set:{ component.warningColor = NSColor($0).hexString }),supportsOpacity:false)
+                        ColorPicker(L("严重颜色"),selection:Binding(
+                            get:{ Color(nsColor:component.criticalColor.flatMap(NSColor.init(hex:)) ?? .systemRed) },
+                            set:{ component.criticalColor = NSColor($0).hexString }),supportsOpacity:false)
+                    }.disabled(model.configuration.monochrome ?? true)
                     HStack {Text(L("警告"));TextField("70",value:$component.warning,format:.number).textFieldStyle(.roundedBorder).frame(width:60);Text(L("严重"));TextField("90",value:$component.critical,format:.number).textFieldStyle(.roundedBorder).frame(width:60)}
                     Toggle(L("低于阈值报警"),isOn:$component.reverseThreshold)
                     Text(L("使用率阈值为 %，温度为 ℃；网络按下方图表满量程的百分比。内存压力使用内核正常 / 警告 / 严重分类。")).font(.system(size:10)).foregroundStyle(.secondary)
@@ -191,5 +262,31 @@ struct ComponentEditor:View {
                 Text(L("柱形显示每核心或当前量；折线保留最近 60 个有效样本。字节单位只应用于内存、存储、流量和速率。")).font(.system(size:10)).foregroundStyle(.secondary)
             }.font(.system(size:11)).padding(8)
         }.onChange(of:component.metric) {_ in if !styles.contains(component.style) {component.style = .iconValue}}
+    }
+}
+
+private struct MenuBarLayoutControls: View {
+    @ObservedObject var model: MonitorModel
+    var body: some View {
+        HStack(spacing: 12) {
+            Picker(L("菜单栏布局"), selection: Binding(
+                get: { model.configuration.layout ?? .custom },
+                set: { model.configuration.layout = $0 }
+            )) {
+                Text(L("按组件")).tag(MenuBarLayout.custom)
+                Text(L("紧凑")).tag(MenuBarLayout.compact)
+                Text(L("固定总宽")).tag(MenuBarLayout.fixed)
+            }.pickerStyle(.segmented).frame(width: 366)
+            if model.configuration.layout == .fixed {
+                let minimum = model.configuration.minimumBarWidth
+                let width = Binding<Double>(
+                    get: { max(minimum, model.configuration.fixedBarWidth ?? 180) },
+                    set: { model.configuration.fixedBarWidth = $0 }
+                )
+                Slider(value: width, in: minimum...960, step: 1)
+                    .accessibilityLabel(L("组件总宽度"))
+                Text("\(Int(width.wrappedValue)) pt").monospacedDigit().frame(width: 64)
+            }
+        }
     }
 }

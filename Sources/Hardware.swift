@@ -3,7 +3,7 @@ import IOKit
 import IOKit.ps
 
 /// Store localization templates, not rendered strings, so cached hardware readings
-/// respond to language changes without another 15/60-second hardware query.
+/// respond to language changes without another hardware query.
 struct SensorReading: Identifiable, Sendable {
     var id: String
     private var titleText: LocalizedText
@@ -85,7 +85,9 @@ final class AdvancedProvider {
     private var gpuKeys = Set<String>()
     private var fanKeys = Set<String>()
     private var otherTemperatureKeys = Set<String>()
-    private var lastInventory = Date.distantPast
+    private var lastDetailsUptime = -Double.infinity
+    private var cachedDetails = AdvancedSnapshot()
+    private var lastInventoryUptime = -Double.infinity
     private var cachedVolumes: [VolumeReading] = []
     private var cachedBluetooth: [SensorReading] = []
     private var inventoryErrors: [SensorReading] = []
@@ -96,24 +98,36 @@ final class AdvancedProvider {
 
     deinit { pb_hw_smc_close(connection) }
 
-    func sample() -> AdvancedSnapshot {
+    func sample(hardwareInterval: Double = 0, inventoryInterval: Double = 15, bluetoothInterval: Double = 60) -> AdvancedSnapshot {
         lock.lock()
         defer { lock.unlock() }
+        let now = ProcessInfo.processInfo.systemUptime
         var snapshot = AdvancedSnapshot()
         sampleCores(into: &snapshot)
         samplePressure(into: &snapshot)
         sampleInterfaces(into: &snapshot)
-        sampleGPU(into: &snapshot)
-        sampleBattery(into: &snapshot)
-        sampleSMC(into: &snapshot)
-        if Date().timeIntervalSince(lastInventory) >= 15 {
-            lastInventory = Date()
+        if now - lastDetailsUptime >= hardwareInterval {
+            lastDetailsUptime = now
+            var details = AdvancedSnapshot()
+            sampleGPU(into: &details)
+            sampleBattery(into: &details)
+            sampleSMC(into: &details)
+            cachedDetails = details
+        }
+        snapshot.readings += cachedDetails.readings
+        snapshot.gpuUsage = cachedDetails.gpuUsage
+        snapshot.cpuTemperature = cachedDetails.cpuTemperature
+        snapshot.gpuTemperature = cachedDetails.gpuTemperature
+        snapshot.fanRPM = cachedDetails.fanRPM
+        snapshot.batteryHealth = cachedDetails.batteryHealth
+        if now - lastInventoryUptime >= inventoryInterval {
+            lastInventoryUptime = now
             inventoryErrors = []
             cachedVolumes = sampleVolumes()
             cachedBluetooth = sampleBluetooth()
         }
         snapshot.volumes = cachedVolumes
-        requestBluetoothProfilerRefresh()
+        requestBluetoothProfilerRefresh(now: now, interval: bluetoothInterval)
         let hid = profilerBluetooth.contains { $0.value != nil } ? cachedBluetooth.filter { $0.id != "bluetooth.battery" } : cachedBluetooth
         snapshot.readings += hid + profilerBluetooth.filter { row in !hid.contains { $0.title == row.title && $0.value != nil } } + inventoryErrors
         return snapshot
@@ -272,7 +286,7 @@ final class AdvancedProvider {
                 IORegistryEntryGetRegistryEntryID(service, &registryID)
                 let id = address ?? "\(registryID)"
                 guard seen.insert(id).inserted else { continue }
-                result.append(SensorReading(id: "bluetooth.\(id)", title: name, value: percent, unit: "%", group: "蓝牙", detail: "已连接 HID 驱动的电量缓存 · 每 15 秒读取"))
+                result.append(SensorReading(id: "bluetooth.\(id)", title: name, value: percent, unit: "%", group: "蓝牙", detail: "已连接 HID 驱动的电量缓存"))
             }
         }
         if result.isEmpty {
@@ -281,9 +295,8 @@ final class AdvancedProvider {
         return result
     }
 
-    private func requestBluetoothProfilerRefresh() {
-        let now = ProcessInfo.processInfo.systemUptime
-        guard !bluetoothProfilerPending, now - lastBluetoothProfilerUptime >= 60 else { return }
+    private func requestBluetoothProfilerRefresh(now: Double, interval: Double) {
+        guard !bluetoothProfilerPending, now - lastBluetoothProfilerUptime >= interval else { return }
         lastBluetoothProfilerUptime = now
         bluetoothProfilerPending = true
         DispatchQueue.global(qos: .utility).async { [weak self] in
@@ -441,7 +454,7 @@ enum BluetoothBatteryProfiler {
                         else { percent = nil }
                         let valid = percent.flatMap { $0.isFinite && (0...100).contains($0) ? $0 : nil }
                         if valid == nil && (!headphone || key == "Main") { continue }
-                        rows.append(SensorReading(id: "\(id).\(key)", title: label.key.isEmpty ? .verbatim(name) : "\(name) · \(label)", value: valid, unit: "%", group: "蓝牙", detail: valid != nil ? "已连接设备 · 系统信息电量缓存，每 60 秒读取；可能是上次连接报告的电量" : "已连接设备，系统未公开\(label)电量；打开充电盒或连接耳机后系统可能更新"))
+                        rows.append(SensorReading(id: "\(id).\(key)", title: label.key.isEmpty ? .verbatim(name) : "\(name) · \(label)", value: valid, unit: "%", group: "蓝牙", detail: valid != nil ? "已连接设备 · 系统信息电量缓存；可能是上次连接报告的电量" : "已连接设备，系统未公开\(label)电量；打开充电盒或连接耳机后系统可能更新"))
                     }
                 }
             }
